@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HR &amp; IT Helpdesk</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      color: #192c2a;
+      background: #eef4f1;
+      --accent: #14614f;
+      --border: #d8e3dd;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100% - 32px, 820px); margin: 36px auto; }
+    header { margin-bottom: 24px; }
+    h1 { margin: 0; font-size: clamp(1.9rem, 6vw, 2.9rem); letter-spacing: -.055em; }
+    header p { margin: 8px 0 0; color: #405d56; }
+    .panel { background: #fff; border: 1px solid var(--border); border-radius: 20px; overflow: hidden; }
+    .messages { height: clamp(260px, 55vh, 580px); padding: 22px; overflow-y: auto; }
+    .message { max-width: min(90%, 620px); margin: 0 0 14px; padding: 12px 15px; border-radius: 14px; overflow-wrap: anywhere; }
+    .message p { margin: 4px 0 0; line-height: 1.5; white-space: pre-wrap; }
+    .assistant { background: #f0f5f2; }
+    .user { margin-left: auto; background: #dceddf; }
+    .error { background: #fff1ec; color: #782b18; }
+    .label { font-size: .78rem; font-weight: 700; }
+    .source { display: inline-block; margin: 8px 6px 0 0; padding: 3px 8px; border: 1px solid #a0b9ae; border-radius: 6px; font-size: .78rem; color: #234b40; }
+    audio { display: block; width: min(100%, 330px); margin-top: 10px; }
+    .examples { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 22px 12px; }
+    form { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--border); }
+    input, button { font: inherit; border: 1px solid #a8bdb2; border-radius: 9px; padding: 10px 12px; }
+    button { cursor: pointer; background: white; color: #234b40; font-weight: 600; }
+    .examples button { padding: 6px 9px; font-size: .82rem; }
+    button[type=submit] { background: var(--accent); border-color: var(--accent); color: white; }
+    button[aria-pressed=true] { color: #822b21; border-color: #ac5144; background: #fff1ec; }
+    button:disabled { cursor: default; opacity: .55; }
+    :focus-visible { outline: 3px solid #338b72; outline-offset: 2px; }
+    #status { margin: 10px 2px; min-height: 1.4em; color: #405d56; font-size: .87rem; }
+    @media (max-width: 500px) {
+      main { margin: 18px auto; }
+      .messages, form { padding: 12px; }
+      .examples { padding: 0 12px 12px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>HR &amp; IT Helpdesk</h1>
+      <p>Ask about workplace policies, employee records, or support tickets.</p>
+    </header>
+    <section class="panel" aria-label="Helpdesk chat">
+      <div class="messages" id="messages" role="log" aria-label="Messages" aria-relevant="additions">
+        <article class="message assistant"><span class="label">Helpdesk</span>
+          <p>How can I help? Ask a question or select Mic to speak.</p>
+        </article>
+      </div>
+      <div class="examples" aria-label="Example questions">
+        <button type="button" data-question="How many earned leave days can I carry forward?">Leave carry-forward</button>
+        <button type="button" data-question="How do I request VPN access?">VPN access</button>
+        <button type="button" data-question="How many leave days does E102 have left?">E102 leave balance</button>
+      </div>
+      <form id="chat">
+        <input id="text" aria-label="Your question" placeholder="Type your question…" maxlength="2000" autocomplete="off">
+        <button id="mic" type="button" aria-pressed="false">Mic</button>
+        <button id="send" type="submit">Send</button>
+      </form>
+    </section>
+    <p id="status" role="status"></p>
+  </main>
+  <script>
+    const messages = document.querySelector("#messages");
+    const form = document.querySelector("#chat");
+    const input = document.querySelector("#text");
+    const mic = document.querySelector("#mic");
+    const send = document.querySelector("#send");
+    const status = document.querySelector("#status");
+    const exampleButtons = document.querySelectorAll("[data-question]");
+    let recorder = null;
+    let recordTimer;
+    let busy = false;
+    let activeAudio;
+
+    function setBusy(value, text = "") {
+      busy = value;
+      mic.disabled = value;
+      send.disabled = value;
+      input.disabled = value;
+      exampleButtons.forEach(button => { button.disabled = value; });
+      status.textContent = text;
+    }
+
+    function addMessage(label, text, kind, audioBase64) {
+      const message = document.createElement("article");
+      message.className = "message " + kind;
+      const heading = document.createElement("span");
+      heading.className = "label";
+      heading.textContent = label;
+      const body = document.createElement("p");
+      const sources = kind === "assistant" ? [...text.matchAll(/\[Source: ([^\]\n]+)\]/g)] : [];
+      body.textContent = kind === "assistant" ? text.replace(/\[Source: [^\]\n]+\]/g, "").trim() : text;
+      message.append(heading, body);
+      for (const [, source] of sources) {
+        const citation = document.createElement("span");
+        citation.className = "source";
+        citation.textContent = source;
+        message.append(citation);
+      }
+      if (audioBase64) {
+        const audio = document.createElement("audio");
+        audio.controls = true;
+        audio.setAttribute("aria-label", "Play spoken answer");
+        audio.src = "data:audio/mpeg;base64," + audioBase64;
+        message.append(audio);
+        activeAudio?.pause();
+        activeAudio = audio;
+        audio.play().catch(() => {});
+      }
+      messages.append(message);
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    async function exchange(url, options, question) {
+      setBusy(true, question === undefined ? "Transcribing and answering…" : "Finding an answer…");
+      if (question !== undefined) addMessage("You", question, "user");
+      let feedback = "";
+      try {
+        const response = await fetch(url, { method: "POST", ...options });
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(typeof result.detail === "string" ? result.detail : "The request could not be completed.");
+        }
+        if (result.transcript !== undefined) addMessage("You · transcript", result.transcript, "user");
+        addMessage("Helpdesk", result.answer, "assistant", result.audio_base64);
+        if (result.audio_base64 === null) feedback = "Spoken playback is unavailable. The answer is shown above.";
+      } catch (error) {
+        addMessage("Request failed", error.message || "Please try again.", "error");
+      } finally {
+        setBusy(false, feedback);
+        if (question !== undefined) input.focus();
+      }
+    }
+
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text || busy || recorder) return;
+      input.value = "";
+      exchange("/api/chat", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) }, text);
+    });
+
+    exampleButtons.forEach(button => button.addEventListener("click", () => {
+      if (busy || recorder) return;
+      input.value = button.dataset.question;
+      input.focus();
+    }));
+
+    mic.addEventListener("click", async () => {
+      if (busy) return;
+      if (recorder?.state === "recording") {
+        recorder.stop();
+        mic.disabled = true;
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder ||
+          !MediaRecorder.isTypeSupported("audio/webm")) {
+        status.textContent = "For microphone recording, use a WebM-capable browser such as Chrome or Edge.";
+        return;
+      }
+
+      let stream;
+      setBusy(true, "Waiting for microphone permission…");
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const recording = new MediaRecorder(stream, { mimeType: "audio/webm" });
+        const chunks = [];
+        let recordingFailed = false;
+        const resetRecording = () => {
+          clearTimeout(recordTimer);
+          stream.getTracks().forEach(track => track.stop());
+          recorder = null;
+          mic.textContent = "Mic";
+          mic.setAttribute("aria-pressed", "false");
+        };
+        recording.addEventListener("dataavailable", event => {
+          if (event.data.size) chunks.push(event.data);
+        });
+        recording.addEventListener("error", () => {
+          recordingFailed = true;
+          resetRecording();
+          setBusy(false, "Recording failed. Please try again.");
+        });
+        recording.addEventListener("stop", () => {
+          resetRecording();
+          if (recordingFailed) return;
+          if (!chunks.length) {
+            setBusy(false, "No audio was recorded. Please try again.");
+            return;
+          }
+          const body = new FormData();
+          body.append("audio", new Blob(chunks, { type: "audio/webm" }), "recording.webm");
+          exchange("/api/voice", { body });
+        }, { once: true });
+        recording.start();
+        recorder = recording;
+        setBusy(false, "Recording… select Stop to send.");
+        input.disabled = send.disabled = true;
+        exampleButtons.forEach(button => { button.disabled = true; });
+        mic.textContent = "Stop";
+        mic.setAttribute("aria-pressed", "true");
+        recordTimer = setTimeout(() => {
+          if (recording.state === "recording") {
+            recording.stop();
+            mic.disabled = true;
+          }
+        }, 60_000);
+      } catch (error) {
+        stream?.getTracks().forEach(track => track.stop());
+        setBusy(false, error.name === "NotAllowedError"
+          ? "Microphone access was denied. You can still type a question."
+          : "Could not start the microphone. Check that a device is connected.");
+      }
+    });
+  </script>
+</body>
+</html>
